@@ -29,6 +29,7 @@ final class MathGameController: ObservableObject {
     @Published var colorBlindMode: Bool = false
     @Published var iCloudSyncEnabled: Bool = false
     @Published var streaksEnabled: Bool = true
+    @Published var telemetryOptIn: Bool = false
     @Published private(set) var dailyStreak: Int = 0
     @Published private(set) var lastPracticeDay: String? = nil
 
@@ -56,6 +57,7 @@ final class MathGameController: ObservableObject {
             colorBlindMode = saved.colorBlindMode
             iCloudSyncEnabled = saved.iCloudSyncEnabled
             streaksEnabled = saved.streaksEnabled
+            telemetryOptIn = saved.telemetryOptIn
         } else {
             difficulty = Difficulty.recommended(for: selectedBand)
         }
@@ -294,6 +296,7 @@ final class MathGameController: ObservableObject {
     func setColorBlindMode(_ enabled: Bool) { colorBlindMode = enabled; persist() }
     func setICloudSyncEnabled(_ enabled: Bool) { iCloudSyncEnabled = enabled; persist() } // opt-in only; local-first (no cloud upload in this build)
     func setStreaksEnabled(_ enabled: Bool) { streaksEnabled = enabled; persist() }
+    func setTelemetryOptIn(_ enabled: Bool) { telemetryOptIn = enabled; persist() }
 
     func reviewRecommendations() -> [String] {
         skillReports.filter { ($0.attempts == 0) || (($0.accuracy ?? 1.0) < 0.75) }.map { $0.name }
@@ -456,6 +459,44 @@ final class MathGameController: ObservableObject {
         GameSessionStore.appendHistory(record, suiteName: storeSuiteName)
         sessionHistory = GameSessionStore.loadHistory(suiteName: storeSuiteName)
         historyRecordedForCurrentSession = true
+        logTelemetry(event: "session_end", payload: [
+            "band": selectedBand.rawValue,
+            "difficulty": difficulty.label,
+            "answered": "\(session.answered)",
+            "correct": "\(session.correct)",
+            "durationSeconds": "\(elapsed)",
+            "timerShown": "\(showsTimer)",
+            "visualSupports": "\(visualSupportsEnabled)",
+            "babyMode": "\(babyMode)"
+        ])
+    }
+
+    private func telemetryFileURL() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        let dir = base.appendingPathComponent("Mathesis", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("telemetry.jsonl")
+    }
+
+    private func logTelemetry(event: String, payload: [String: String]) {
+        guard telemetryOptIn else { return }
+        var row = payload
+        row["event"] = event
+        row["ts"] = ISO8601DateFormatter().string(from: Date())
+        row["appVersion"] = "0.2.0"
+        // anonymized: no user identity, no free-text answers
+        if let data = try? JSONSerialization.data(withJSONObject: row),
+           let line = String(data: data, encoding: .utf8) {
+            let url = telemetryFileURL()
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile()
+                if let d = (line + "\n").data(using: .utf8) { handle.write(d) }
+                try? handle.close()
+            } else {
+                try? (line + "\n").data(using: .utf8)?.write(to: url)
+            }
+        }
     }
 
     private func persist() {
@@ -473,7 +514,8 @@ final class MathGameController: ObservableObject {
             reducedMotion: reducedMotion,
             colorBlindMode: colorBlindMode,
             iCloudSyncEnabled: iCloudSyncEnabled,
-            streaksEnabled: streaksEnabled
+            streaksEnabled: streaksEnabled,
+            telemetryOptIn: telemetryOptIn
         ), suiteName: storeSuiteName)
         GameSessionStore.saveEngine(engine, suiteName: storeSuiteName)
         persistActive()

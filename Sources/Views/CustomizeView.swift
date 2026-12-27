@@ -122,7 +122,11 @@ struct CustomizeView: View {
                     get: { controller.iCloudSyncEnabled },
                     set: { controller.setICloudSyncEnabled($0) }
                 )).tint(Theme.accent)
-                Text("Privacy: progress stays on this device. iCloud sync is opt-in and not enabled in this local build; export/share is manual.")
+                Toggle("Anonymous research telemetry (opt-in)", isOn: Binding(
+                    get: { controller.telemetryOptIn },
+                    set: { controller.setTelemetryOptIn($0) }
+                )).tint(Theme.accent)
+                Text("Privacy: progress stays on this device. iCloud sync is opt-in and not enabled in this local build. Telemetry is opt-in only, stores anonymized session metrics locally (no name/email/answers) for research; export/share is manual.")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.faint)
             }

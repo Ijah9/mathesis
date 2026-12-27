@@ -86,6 +86,7 @@ struct GameSettings: Codable, Equatable {
     var colorBlindMode: Bool = false
     var iCloudSyncEnabled: Bool = false
     var streaksEnabled: Bool = true
+    var telemetryOptIn: Bool = false
 }
 
 struct ActiveSessionSnapshot: Codable, Equatable {

@@ -5,12 +5,20 @@ cd "$(dirname "$0")"
 
 mkdir -p build
 
+CLEAN=0
 RUN_CHECKS=1
 for arg in "$@"; do
   case "$arg" in
+    --clean) CLEAN=1 ;;
     --no-check) RUN_CHECKS=0 ;;
   esac
 done
+
+if [[ "$CLEAN" == "1" ]]; then
+  echo "==> Clean build"
+  rm -rf build .build
+fi
+
 if [[ "$RUN_CHECKS" == "1" ]]; then
   echo "==> Running headless checks (all phases / adaptive / persistence)..."
   ./check.sh
@@ -28,11 +36,19 @@ fi
 SOURCES=()
 while IFS= read -r f; do SOURCES+=("$f"); done < <(find Sources "$OMNI_KIT_SRC" -name '*.swift' | sort)
 
-swiftc \
-  -O -swift-version 5 -parse-as-library \
-  -target "$(uname -m)-apple-macosx14.0" \
-  "${SOURCES[@]}" \
-  -o build/math-game-app
+# Incremental-ish: skip recompiling when inputs unchanged.
+BUILD_STAMP="build/.build-stamp"
+INPUT_HASH="$( (printf '%s\n' "${SOURCES[@]}"; cat build.sh; sw_vers -productVersion 2>/dev/null || true) | shasum -a 256 | awk '{print $1}' )"
+if [[ -x build/math-game-app && -f "$BUILD_STAMP" ]] && [[ "$(cat "$BUILD_STAMP" 2>/dev/null || true)" == "$INPUT_HASH" ]]; then
+  echo "==> Build up to date (inputs unchanged); skipping compile. Use --clean to force rebuild."
+else
+  swiftc \
+    -O -swift-version 5 -parse-as-library \
+    -target "$(uname -m)-apple-macosx14.0" \
+    "${SOURCES[@]}" \
+    -o build/math-game-app
+  echo "$INPUT_HASH" > "$BUILD_STAMP"
+fi
 
 # Assemble the .app bundle.
 APP_NAME="Mathesis"
