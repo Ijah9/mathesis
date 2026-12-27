@@ -347,6 +347,20 @@ struct MathGameCheck {
             }
         }
         check("all generatable skills produce solvable choices", allSolvable)
+
+        // persistence churn (snapshot/history/settings/engine) leaves no leftovers after remove
+        let churnSuite = "math-game-app-check-churn"
+        for i in 0..<50 {
+            GameSessionStore.saveSettings(GameSettings(difficulty: .easy, selectedBand: .toddler, selectedTopicId: "counting", hasOnboarded: true), suiteName: churnSuite)
+            var eng = AdaptiveEngine(); eng.record(skillId: "counting", correct: i % 2 == 0)
+            GameSessionStore.saveEngine(eng, suiteName: churnSuite)
+            GameSessionStore.saveActiveSession(ActiveSessionSnapshot(session: GameSession(answered: i, correct: i/2, incorrect: i-i/2), currentProblem: prob, sessionSecondsRemaining: 60, sessionEnded: false), suiteName: churnSuite)
+            GameSessionStore.appendHistory(SessionHistoryRecord(id: "h\(i)", date: Date(timeIntervalSince1970: Double(i)), band: .toddler, difficulty: .easy, answered: 1, correct: 1, durationSeconds: 10), suiteName: churnSuite)
+        }
+        GameSessionStore.removeStoredSession(suiteName: churnSuite)
+        let d = UserDefaults(suiteName: churnSuite)
+        let leftovers = ["settings","engine","activeSession","sessionHistory"].compactMap { d?.object(forKey: $0) }
+        check("persistence churn leaves no leftovers after remove", leftovers.isEmpty)
     }
 
     // MARK: Phase 7 — game loop controller

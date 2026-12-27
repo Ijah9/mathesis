@@ -12,6 +12,12 @@ struct ProgressReportView: View {
                     .font(.display(20, weight: .bold))
                     .foregroundStyle(Theme.text)
                 Spacer()
+                ShareLink(item: controller.exportProgressText()) {
+                    Label("Share progress", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .help("Share/export a text report. Nothing is shared until you choose a destination.")
+
                 if !controller.missedProblems.isEmpty {
                     Button("Review missed (\(controller.missedProblems.count))") {
                         dismiss()
@@ -32,6 +38,21 @@ struct ProgressReportView: View {
                 statCard("Correct", "\(controller.session.correct)")
                 statCard("Accuracy", accuracyText)
                 statCard("Missed", "\(controller.missedProblems.count)")
+                if controller.streaksEnabled {
+                    statCard("Streak", "\(controller.dailyStreak)d")
+                }
+            }
+
+            Divider().overlay(Theme.stroke)
+
+            let recs = controller.reviewRecommendations()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("SKILLS DUE FOR REVIEW").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint).tracking(1)
+                if recs.isEmpty {
+                    Text("No skills due for review right now.").font(.system(size: 12)).foregroundStyle(Theme.dim)
+                } else {
+                    Text(recs.prefix(8).joined(separator: " • ")).font(.system(size: 12)).foregroundStyle(Theme.amber)
+                }
             }
 
             Divider().overlay(Theme.stroke)
@@ -137,9 +158,17 @@ struct ProgressReportView: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 700, minHeight: 560)
+        .frame(minWidth: 700, minHeight: 620)
         .background(Theme.bg)
         .foregroundStyle(Theme.text)
+        .toolbar {
+            ToolbarItem {
+                ShareLink(item: controller.exportProgressText()) {
+                    Label("Share progress", systemImage: "square.and.arrow.up")
+                }
+                .help("Shares a text progress report. No data is sent unless you choose a destination.")
+            }
+        }
         .alert("Reset all progress?", isPresented: $showResetConfirm) {
             Button("Cancel", role: .cancel) {}
             Button("Reset", role: .destructive) {

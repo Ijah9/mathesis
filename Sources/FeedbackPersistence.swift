@@ -79,6 +79,13 @@ struct GameSettings: Codable, Equatable {
     var readAloudEnabled: Bool = true
     var visualSupportsEnabled: Bool = true
     var lockedSkillIds: [String] = []
+    var babyMode: Bool = false
+    var soundEnabled: Bool = false
+    var hapticsEnabled: Bool = true
+    var reducedMotion: Bool = false
+    var colorBlindMode: Bool = false
+    var iCloudSyncEnabled: Bool = false
+    var streaksEnabled: Bool = true
 }
 
 struct ActiveSessionSnapshot: Codable, Equatable {
@@ -198,5 +205,8 @@ enum GameSessionStore {
         defaults.removeObject(forKey: engineKey)
         defaults.removeObject(forKey: activeSessionKey)
         defaults.removeObject(forKey: historyKey)
+        defaults.removeObject(forKey: "dailyStreak")
+        defaults.removeObject(forKey: "lastPracticeDay")
+        defaults.removeObject(forKey: "bandTransitions")
     }
 }

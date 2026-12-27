@@ -235,8 +235,8 @@ struct ContentView: View {
                                         .accessibilityLabel("Why this problem: \(why)")
                                 }
 
-                                if controller.visualSupportsEnabled && (controller.selectedBand == .toddler || controller.selectedBand == .early) {
-                                    VisualSupportView(problem: problem)
+                                if controller.visualSupportsEnabled && (controller.selectedBand == .toddler || controller.selectedBand == .early || controller.babyMode) {
+                                    VisualSupportView(problem: problem, babyMode: controller.babyMode, colorBlindMode: controller.colorBlindMode)
                                         .padding(.vertical, 4)
                                 }
 

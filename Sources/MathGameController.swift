@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import AppKit
 
 // Phase 7 — Game loop controller.
 // Binds the adaptive engine, problem generation and the session together
@@ -21,6 +22,15 @@ final class MathGameController: ObservableObject {
     @Published private(set) var lockedSkillIds: Set<String> = []
     @Published private(set) var sessionHistory: [SessionHistoryRecord] = []
     @Published var showMissedReview: Bool = false
+    @Published var babyMode: Bool = false
+    @Published var soundEnabled: Bool = false
+    @Published var hapticsEnabled: Bool = true
+    @Published var reducedMotion: Bool = false
+    @Published var colorBlindMode: Bool = false
+    @Published var iCloudSyncEnabled: Bool = false
+    @Published var streaksEnabled: Bool = true
+    @Published private(set) var dailyStreak: Int = 0
+    @Published private(set) var lastPracticeDay: String? = nil
 
     private var engine = AdaptiveEngine()
     private var sessionStartedAt: Date = Date()
@@ -39,10 +49,18 @@ final class MathGameController: ObservableObject {
             hasOnboarded = saved.hasOnboarded
             visualSupportsEnabled = saved.visualSupportsEnabled
             lockedSkillIds = Set(saved.lockedSkillIds)
+            babyMode = saved.babyMode
+            soundEnabled = saved.soundEnabled
+            hapticsEnabled = saved.hapticsEnabled
+            reducedMotion = saved.reducedMotion
+            colorBlindMode = saved.colorBlindMode
+            iCloudSyncEnabled = saved.iCloudSyncEnabled
+            streaksEnabled = saved.streaksEnabled
         } else {
             difficulty = Difficulty.recommended(for: selectedBand)
         }
         sessionHistory = GameSessionStore.loadHistory(suiteName: storeSuiteName)
+        loadStreak()
         if let savedEngine = GameSessionStore.loadEngine(suiteName: storeSuiteName) {
             engine = savedEngine
         }
@@ -154,7 +172,10 @@ final class MathGameController: ObservableObject {
             session.missed.removeAll { $0.problem.prompt == problem.prompt && $0.problem.answer == problem.answer }
         }
         feedback = fb
+        recordPracticeDay()
+        adaptDifficultyFromPerformance()
         persist()
+        triggerFeedbackSignals(correct: isCorrect)
 
         // Auto-advance after feedback (all bands/difficulties). Delay keeps feedback visible.
         let answeredCount = session.answered
@@ -164,6 +185,32 @@ final class MathGameController: ObservableObject {
             guard self.feedback != nil, self.session.answered == answeredCount else { return }
             self.loadNext()
         }
+    }
+
+    private func adaptDifficultyFromPerformance() {
+        // Progressive complexity within band based on recent session pattern.
+        guard session.answered >= 5 else { return }
+        let recent = max(0, session.answered - 5)
+        let recentCorrect = session.correct - max(0, session.correct - (session.answered - recent)) // approximate
+        // Use overall recent window via accuracy when enough answers.
+        let acc = session.accuracy ?? 0
+        if acc >= 0.85, difficulty == .easy { difficulty = .normal; persist() }
+        else if acc >= 0.9, difficulty == .normal, session.answered % 5 == 0 { difficulty = .hard; persist() }
+        else if acc <= 0.4, difficulty == .hard { difficulty = .normal; persist() }
+        else if acc <= 0.3, difficulty == .normal { difficulty = .easy; persist() }
+        _ = recentCorrect
+    }
+
+    private func triggerFeedbackSignals(correct: Bool) {
+        #if os(macOS)
+        if hapticsEnabled {
+            NSHapticFeedbackManager.defaultPerformer.perform(correct ? .alignment : .generic, performanceTime: .now)
+        }
+        if soundEnabled {
+            if correct { NSSound(named: NSSound.Name("Glass"))?.play() }
+            else { NSSound(named: NSSound.Name("Tink"))?.play() }
+        }
+        #endif
     }
 
     var missedProblems: [MissedProblem] { session.missed }
@@ -196,13 +243,30 @@ final class MathGameController: ObservableObject {
     }
 
     func setBand(_ band: AgeBand) {
+        let from = selectedBand
         selectedBand = band
         // Raise difficulty to match the age band (user can still override manually).
         difficulty = Difficulty.recommended(for: band)
         engine.seed(for: band)
+        recordBandTransition(from: from, to: band)
         resetSessionClock()
         persist()
         loadNext()
+    }
+
+    private func recordBandTransition(from: AgeBand, to: AgeBand) {
+        guard from != to else { return }
+        let key = "bandTransitions"
+        let d = UserDefaults(suiteName: storeSuiteName)
+        var list = (d?.array(forKey: key) as? [String]) ?? []
+        list.append("\(from.rawValue)->\(to.rawValue)@\(dayString())")
+        if list.count > 200 { list = Array(list.suffix(200)) }
+        d?.set(list, forKey: key)
+    }
+
+    func bandTransitions() -> [String] {
+        let d = UserDefaults(suiteName: storeSuiteName)
+        return (d?.array(forKey: "bandTransitions") as? [String]) ?? []
     }
 
     func completeOnboarding(band: AgeBand, topicId: String?) {
@@ -222,6 +286,68 @@ final class MathGameController: ObservableObject {
     func setVisualSupports(_ enabled: Bool) {
         visualSupportsEnabled = enabled
         persist()
+    }
+    func setBabyMode(_ enabled: Bool) { babyMode = enabled; if enabled { soundEnabled = true; visualSupportsEnabled = true }; persist() }
+    func setSoundEnabled(_ enabled: Bool) { soundEnabled = enabled; persist() }
+    func setHapticsEnabled(_ enabled: Bool) { hapticsEnabled = enabled; persist() }
+    func setReducedMotion(_ enabled: Bool) { reducedMotion = enabled; persist() }
+    func setColorBlindMode(_ enabled: Bool) { colorBlindMode = enabled; persist() }
+    func setICloudSyncEnabled(_ enabled: Bool) { iCloudSyncEnabled = enabled; persist() } // opt-in only; local-first (no cloud upload in this build)
+    func setStreaksEnabled(_ enabled: Bool) { streaksEnabled = enabled; persist() }
+
+    func reviewRecommendations() -> [String] {
+        skillReports.filter { ($0.attempts == 0) || (($0.accuracy ?? 1.0) < 0.75) }.map { $0.name }
+    }
+
+    func exportProgressText() -> String {
+        var lines: [String] = []
+        lines.append("Mathesis Progress Report")
+        lines.append("Generated: \(Date().formatted())")
+        lines.append("Band: \(selectedBand.rawValue)  Difficulty: \(difficulty.label)")
+        lines.append("Session: \(session.correct)/\(session.answered) correct")
+        lines.append("")
+        lines.append("Strengths: \(strengths.isEmpty ? "—" : strengths.joined(separator: ", "))")
+        lines.append("Needs practice: \(needsPractice.isEmpty ? "—" : needsPractice.joined(separator: ", "))")
+        lines.append("")
+        lines.append("Per-skill:")
+        for r in skillReports {
+            let acc = r.accuracy.map { "\(Int($0 * 100))%" } ?? "—"
+            lines.append("- \(r.name): \(acc) (\(r.attempts) attempts)")
+        }
+        lines.append("")
+        lines.append("Recent sessions:")
+        for rec in sessionHistory.suffix(10) {
+            lines.append("- \(rec.date.formatted(date: .abbreviated, time: .omitted)): \(rec.correct)/\(rec.answered) (\(Int(rec.accuracy*100))%), \(rec.band.rawValue), \(rec.difficulty.label)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func dayString(_ date: Date = Date()) -> String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: date)
+    }
+
+    private func loadStreak() {
+        let d = UserDefaults(suiteName: storeSuiteName)
+        dailyStreak = d?.integer(forKey: "dailyStreak") ?? 0
+        lastPracticeDay = d?.string(forKey: "lastPracticeDay")
+    }
+
+    private func recordPracticeDay() {
+        guard streaksEnabled else { return }
+        let today = dayString()
+        let d = UserDefaults(suiteName: storeSuiteName)
+        if lastPracticeDay == today { return }
+        if let last = lastPracticeDay,
+           let lastDate = { () -> Date? in let f=DateFormatter(); f.dateFormat="yyyy-MM-dd"; return f.date(from:last) }(),
+           let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date())),
+           Calendar.current.isDate(lastDate, inSameDayAs: yesterday) {
+            dailyStreak += 1
+        } else {
+            dailyStreak = 1
+        }
+        lastPracticeDay = today
+        d?.set(dailyStreak, forKey: "dailyStreak")
+        d?.set(today, forKey: "lastPracticeDay")
     }
 
     struct SkillReport: Identifiable {
@@ -340,7 +466,14 @@ final class MathGameController: ObservableObject {
             hasOnboarded: hasOnboarded,
             readAloudEnabled: false,
             visualSupportsEnabled: visualSupportsEnabled,
-            lockedSkillIds: Array(lockedSkillIds).sorted()
+            lockedSkillIds: Array(lockedSkillIds).sorted(),
+            babyMode: babyMode,
+            soundEnabled: soundEnabled,
+            hapticsEnabled: hapticsEnabled,
+            reducedMotion: reducedMotion,
+            colorBlindMode: colorBlindMode,
+            iCloudSyncEnabled: iCloudSyncEnabled,
+            streaksEnabled: streaksEnabled
         ), suiteName: storeSuiteName)
         GameSessionStore.saveEngine(engine, suiteName: storeSuiteName)
         persistActive()

@@ -5,6 +5,17 @@ cd "$(dirname "$0")"
 
 mkdir -p build
 
+RUN_CHECKS=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-check) RUN_CHECKS=0 ;;
+  esac
+done
+if [[ "$RUN_CHECKS" == "1" ]]; then
+  echo "==> Running headless checks (all phases / adaptive / persistence)..."
+  ./check.sh
+fi
+
 OMNI_KIT_SRC=""
 for candidate in "$PWD/../OmniKit/Sources/OmniKit" "/Users/jahviwoicloud.com/Documents/Default Project/OmniKit/Sources/OmniKit"; do
   if [ -d "$candidate" ]; then OMNI_KIT_SRC="$candidate"; break; fi

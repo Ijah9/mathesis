@@ -90,11 +90,41 @@ struct CustomizeView: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Theme.faint)
                     .tracking(1)
+                Toggle("Baby mode (big, high-contrast, gentle)", isOn: Binding(
+                    get: { controller.babyMode },
+                    set: { controller.setBabyMode($0) }
+                )).tint(Theme.accent)
                 Toggle("Show visual supports (objects / shapes)", isOn: Binding(
                     get: { controller.visualSupportsEnabled },
                     set: { controller.setVisualSupports($0) }
-                ))
-                .tint(Theme.accent)
+                )).tint(Theme.accent)
+                Toggle("Gentle sound feedback", isOn: Binding(
+                    get: { controller.soundEnabled },
+                    set: { controller.setSoundEnabled($0) }
+                )).tint(Theme.accent)
+                Toggle("Haptic feedback (correct/try again)", isOn: Binding(
+                    get: { controller.hapticsEnabled },
+                    set: { controller.setHapticsEnabled($0) }
+                )).tint(Theme.accent)
+                Toggle("Color-blind friendly visuals", isOn: Binding(
+                    get: { controller.colorBlindMode },
+                    set: { controller.setColorBlindMode($0) }
+                )).tint(Theme.accent)
+                Toggle("Reduced motion", isOn: Binding(
+                    get: { controller.reducedMotion },
+                    set: { controller.setReducedMotion($0) }
+                )).tint(Theme.accent)
+                Toggle("Show daily streaks", isOn: Binding(
+                    get: { controller.streaksEnabled },
+                    set: { controller.setStreaksEnabled($0) }
+                )).tint(Theme.accent)
+                Toggle("iCloud sync (opt-in, off by default)", isOn: Binding(
+                    get: { controller.iCloudSyncEnabled },
+                    set: { controller.setICloudSyncEnabled($0) }
+                )).tint(Theme.accent)
+                Text("Privacy: progress stays on this device. iCloud sync is opt-in and not enabled in this local build; export/share is manual.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.faint)
             }
 
             Divider().overlay(Theme.stroke)
