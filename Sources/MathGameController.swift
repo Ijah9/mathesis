@@ -122,7 +122,7 @@ final class MathGameController: ObservableObject {
 
         // Auto-advance after feedback (all bands/difficulties). Delay keeps feedback visible.
         let answeredCount = session.answered
-        let delay: TimeInterval = isCorrect ? 1.2 : 1.8
+        let delay: TimeInterval = isCorrect ? 2.5 : 1.8
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self = self else { return }
             guard self.feedback != nil, self.session.answered == answeredCount else { return }
