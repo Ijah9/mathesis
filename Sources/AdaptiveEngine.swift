@@ -33,6 +33,10 @@ struct AdaptiveEngine: Codable, Equatable {
         performances[skillId]?.recent.count ?? 0
     }
 
+    mutating func resetSkill(skillId: String) {
+        performances.removeValue(forKey: skillId)
+    }
+
     /// True when the skill's rolling accuracy sits in the 65–85% practice zone.
     func isInPracticeZone(skillId: String) -> Bool {
         guard let a = accuracy(skillId: skillId) else { return false }

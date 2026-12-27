@@ -38,17 +38,30 @@ struct GameFeedback {
     }
 }
 
+struct MissedProblem: Codable, Equatable, Identifiable {
+    var id: String { problem.prompt + "|" + String(problem.answer) + "|" + problem.skill.id }
+    let problem: MathProblem
+    let userAnswer: Int?
+}
+
 struct GameSession: Codable, Equatable {
     var answered: Int = 0
     var correct: Int = 0
     var incorrect: Int = 0
+    var missed: [MissedProblem] = []
 
-    mutating func record(_ feedback: GameFeedback) {
+    mutating func record(_ feedback: GameFeedback, userAnswer: Int? = nil) {
         answered += 1
         if feedback.isCorrect {
             correct += 1
         } else {
             incorrect += 1
+            if let problem = feedback.problem {
+                let miss = MissedProblem(problem: problem, userAnswer: userAnswer)
+                if !missed.contains(miss) {
+                    missed.append(miss)
+                }
+            }
         }
     }
 
@@ -65,6 +78,7 @@ struct GameSettings: Codable, Equatable {
     var hasOnboarded: Bool = false
     var readAloudEnabled: Bool = true
     var visualSupportsEnabled: Bool = true
+    var lockedSkillIds: [String] = []
 }
 
 struct ActiveSessionSnapshot: Codable, Equatable {
@@ -72,6 +86,21 @@ struct ActiveSessionSnapshot: Codable, Equatable {
     var currentProblem: MathProblem?
     var sessionSecondsRemaining: Int
     var sessionEnded: Bool
+}
+
+struct SessionHistoryRecord: Codable, Equatable, Identifiable {
+    var id: String
+    var date: Date
+    var band: AgeBand
+    var difficulty: Difficulty
+    var answered: Int
+    var correct: Int
+    var durationSeconds: Int
+
+    var accuracy: Double {
+        guard answered > 0 else { return 0 }
+        return Double(correct) / Double(answered)
+    }
 }
 
 enum GameSessionStore {
@@ -129,6 +158,7 @@ enum GameSessionStore {
     }
 
     private static let activeSessionKey = "activeSession"
+    private static let historyKey = "sessionHistory"
 
     static func saveActiveSession(_ snapshot: ActiveSessionSnapshot, suiteName: String? = nil) {
         guard let defaults = UserDefaults(suiteName: suiteName ?? self.suiteName) else { return }
@@ -140,5 +170,33 @@ enum GameSessionStore {
         guard let defaults = UserDefaults(suiteName: suiteName ?? self.suiteName) else { return nil }
         guard let data = defaults.data(forKey: activeSessionKey) else { return nil }
         return try? JSONDecoder().decode(ActiveSessionSnapshot.self, from: data)
+    }
+
+    static func saveHistory(_ records: [SessionHistoryRecord], suiteName: String? = nil) {
+        guard let defaults = UserDefaults(suiteName: suiteName ?? self.suiteName) else { return }
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        defaults.set(data, forKey: historyKey)
+    }
+
+    static func loadHistory(suiteName: String? = nil) -> [SessionHistoryRecord] {
+        guard let defaults = UserDefaults(suiteName: suiteName ?? self.suiteName) else { return [] }
+        guard let data = defaults.data(forKey: historyKey) else { return [] }
+        return (try? JSONDecoder().decode([SessionHistoryRecord].self, from: data)) ?? []
+    }
+
+    static func appendHistory(_ record: SessionHistoryRecord, suiteName: String? = nil) {
+        var records = loadHistory(suiteName: suiteName)
+        records.append(record)
+        if records.count > 100 { records = Array(records.suffix(100)) }
+        saveHistory(records, suiteName: suiteName)
+    }
+
+    static func resetProgress(suiteName: String? = nil) {
+        let name = suiteName ?? self.suiteName
+        guard let defaults = UserDefaults(suiteName: name) else { return }
+        defaults.removeObject(forKey: sessionKey)
+        defaults.removeObject(forKey: engineKey)
+        defaults.removeObject(forKey: activeSessionKey)
+        defaults.removeObject(forKey: historyKey)
     }
 }

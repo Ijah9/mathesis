@@ -315,10 +315,38 @@ struct MathGameCheck {
         let loadedSnap = GameSessionStore.loadActiveSession(suiteName: testSuite)
         check("active session persists", loadedSnap == snap)
 
+        // session history persistence
+        let rec = SessionHistoryRecord(id: "r1", date: Date(timeIntervalSince1970: 100), band: .adult, difficulty: .hard, answered: 10, correct: 7, durationSeconds: 300)
+        GameSessionStore.appendHistory(rec, suiteName: testSuite)
+        let hist = GameSessionStore.loadHistory(suiteName: testSuite)
+        check("history persists", hist.count == 1 && hist.first?.correct == 7)
+
+        // reset progress clears history too
+        GameSessionStore.resetProgress(suiteName: testSuite)
+        check("history cleared by resetProgress", GameSessionStore.loadHistory(suiteName: testSuite).isEmpty)
+
+        // missed problem recorded
+        var session2 = GameSession()
+        let missFb = GameFeedback.feedback(for: prob, isCorrect: false)
+        session2.record(missFb, userAnswer: 42)
+        check("missed problem recorded", session2.missed.count == 1 && session2.missed.first?.userAnswer == 42)
+
         GameSessionStore.removeStoredSession(suiteName: testSuite)
         check("settings cleared by remove", GameSessionStore.loadSettings(suiteName: testSuite) == nil)
         check("engine cleared by remove", GameSessionStore.loadEngine(suiteName: testSuite) == nil)
         check("active session cleared by remove", GameSessionStore.loadActiveSession(suiteName: testSuite) == nil)
+
+        // all generatable skills produce a solvable problem per supported band
+        var allSolvable = true
+        for skill in ProblemGenerator.generatableSkills {
+            let band = skill.band
+            if let p = ProblemGenerator.generate(skill: skill, difficulty: .normal, band: band) {
+                if p.choices.isEmpty || !p.choices.contains(p.answer) || Set(p.choices).count != p.choices.count { allSolvable = false }
+            } else {
+                allSolvable = false
+            }
+        }
+        check("all generatable skills produce solvable choices", allSolvable)
     }
 
     // MARK: Phase 7 — game loop controller

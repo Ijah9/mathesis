@@ -18,11 +18,16 @@ final class MathGameController: ObservableObject {
     @Published private(set) var sessionSecondsRemaining: Int = 0
     @Published var visualSupportsEnabled: Bool = true
     @Published private(set) var problemNonce: Int = 0
+    @Published private(set) var lockedSkillIds: Set<String> = []
+    @Published private(set) var sessionHistory: [SessionHistoryRecord] = []
+    @Published var showMissedReview: Bool = false
 
     private var engine = AdaptiveEngine()
     private var sessionStartedAt: Date = Date()
     private var timerCancellable: AnyCancellable?
     private let storeSuiteName: String
+    private var lastPrompt: String? = nil
+    private var historyRecordedForCurrentSession = false
 
     init(storeSuiteName: String = GameSessionStore.suiteName) {
         self.storeSuiteName = storeSuiteName
@@ -33,9 +38,11 @@ final class MathGameController: ObservableObject {
             selectedTopicId = saved.selectedTopicId
             hasOnboarded = saved.hasOnboarded
             visualSupportsEnabled = saved.visualSupportsEnabled
+            lockedSkillIds = Set(saved.lockedSkillIds)
         } else {
             difficulty = Difficulty.recommended(for: selectedBand)
         }
+        sessionHistory = GameSessionStore.loadHistory(suiteName: storeSuiteName)
         if let savedEngine = GameSessionStore.loadEngine(suiteName: storeSuiteName) {
             engine = savedEngine
         }
@@ -79,13 +86,29 @@ final class MathGameController: ObservableObject {
     func loadNext() {
         guard !sessionEnded else { return }
         let skill = pickSkill()
-        guard let skill, let problem = ProblemGenerator.generate(skill: skill, difficulty: difficulty, band: selectedBand) else {
+        guard let skill else {
             currentProblem = nil
             feedback = nil
             problemNonce += 1
             persistActive()
             return
         }
+        // Avoid repeating the same prompt back-to-back.
+        var chosen: MathProblem? = nil
+        for _ in 0..<6 {
+            if let p = ProblemGenerator.generate(skill: skill, difficulty: difficulty, band: selectedBand) {
+                if p.prompt != lastPrompt || chosen == nil { chosen = p }
+                if p.prompt != lastPrompt { break }
+            }
+        }
+        guard let problem = chosen else {
+            currentProblem = nil
+            feedback = nil
+            problemNonce += 1
+            persistActive()
+            return
+        }
+        lastPrompt = problem.prompt
         currentProblem = problem
         feedback = nil
         problemNonce += 1
@@ -97,7 +120,11 @@ final class MathGameController: ObservableObject {
             return chosen
         }
         // Band-aware adaptive selection.
-        let bandPool = ProblemGenerator.generatableSkills.filter { selectedBand.allowsSkillBand($0.band) }
+        var bandPool = ProblemGenerator.generatableSkills.filter { selectedBand.allowsSkillBand($0.band) }
+        if !lockedSkillIds.isEmpty {
+            let locked = bandPool.filter { lockedSkillIds.contains($0.id) }
+            if !locked.isEmpty { bandPool = locked }
+        }
         let poolIds = Set(bandPool.map(\.id))
 
         let candidates = [engine.selectNextSkill(from: bandPool.map(\.id)),
@@ -111,12 +138,21 @@ final class MathGameController: ObservableObject {
         return bandPool.first ?? ProblemGenerator.generatableSkills.first
     }
 
+    var whyThisProblem: String? {
+        guard let p = currentProblem else { return nil }
+        let topic = selectedTopicId == nil ? "Adaptive" : "Topic"
+        return "\(topic) • \(p.skill.name) • \(p.skill.band.rawValue.capitalized) band • \(difficulty.label)"
+    }
+
     func submit(answer: Int?) {
         guard let problem = currentProblem, !sessionEnded, feedback == nil else { return }
         let isCorrect = answer == problem.answer
         engine.record(skillId: problem.skill.id, correct: isCorrect)
         let fb = GameFeedback.feedback(for: problem, isCorrect: isCorrect)
-        session.record(fb)
+        session.record(fb, userAnswer: answer)
+        if isCorrect {
+            session.missed.removeAll { $0.problem.prompt == problem.prompt && $0.problem.answer == problem.answer }
+        }
         feedback = fb
         persist()
 
@@ -128,6 +164,23 @@ final class MathGameController: ObservableObject {
             guard self.feedback != nil, self.session.answered == answeredCount else { return }
             self.loadNext()
         }
+    }
+
+    var missedProblems: [MissedProblem] { session.missed }
+
+    func removeMissed(_ missed: MissedProblem) {
+        session.missed.removeAll { $0.id == missed.id }
+        persistActive()
+    }
+
+    func retryMissed(_ missed: MissedProblem) {
+        // Practice the missed problem again; keep it in list until answered correctly.
+        sessionEnded = false
+        currentProblem = missed.problem
+        feedback = nil
+        problemNonce += 1
+        lastPrompt = missed.problem.prompt
+        persistActive()
     }
 
     func setDifficulty(_ newDifficulty: Difficulty) {
@@ -159,6 +212,7 @@ final class MathGameController: ObservableObject {
         hasOnboarded = true
         session = GameSession()
         sessionEnded = false
+        historyRecordedForCurrentSession = false
         engine.seed(for: band)
         resetSessionClock()
         persist()
@@ -194,52 +248,26 @@ final class MathGameController: ObservableObject {
     }
 
     func resetSession() {
+        recordSessionHistoryIfNeeded()
         session = GameSession()
         feedback = nil
         sessionEnded = false
+        historyRecordedForCurrentSession = false
         resetSessionClock()
-        if let snap = GameSessionStore.loadActiveSession(suiteName: storeSuiteName) {
-            session = snap.session
-            sessionEnded = snap.sessionEnded
-            let total = sessionMinutes * 60
-            let remaining = min(max(0, snap.sessionSecondsRemaining), total)
-            sessionSecondsRemaining = remaining
-            // Restore clock so tick() preserves saved remaining time.
-            sessionStartedAt = Date().addingTimeInterval(-Double(total - remaining))
-            if let problem = snap.currentProblem {
-                currentProblem = problem
-            } else {
-                loadNext()
-            }
-        } else {
-            loadNext()
-        }
+        loadNext()
     }
 
     func endSession() {
+        guard !sessionEnded else { return }
         sessionEnded = true
+        recordSessionHistoryIfNeeded()
         persist()
     }
 
     func continueAfterEnd() {
         sessionEnded = false
         resetSessionClock()
-        if let snap = GameSessionStore.loadActiveSession(suiteName: storeSuiteName) {
-            session = snap.session
-            sessionEnded = snap.sessionEnded
-            let total = sessionMinutes * 60
-            let remaining = min(max(0, snap.sessionSecondsRemaining), total)
-            sessionSecondsRemaining = remaining
-            // Restore clock so tick() preserves saved remaining time.
-            sessionStartedAt = Date().addingTimeInterval(-Double(total - remaining))
-            if let problem = snap.currentProblem {
-                currentProblem = problem
-            } else {
-                loadNext()
-            }
-        } else {
-            loadNext()
-        }
+        loadNext()
     }
 
     func tick() {
@@ -249,8 +277,7 @@ final class MathGameController: ObservableObject {
         sessionSecondsRemaining = max(0, total - elapsed)
         // No time-up pressure for pre-readers / young learners.
         if showsTimer && sessionSecondsRemaining == 0 && session.answered > 0 {
-            sessionEnded = true
-            persistActive()
+            endSession()
         }
     }
 
@@ -260,6 +287,51 @@ final class MathGameController: ObservableObject {
         sessionEnded = false
     }
 
+    func toggleSkillLock(_ skillId: String) {
+        if lockedSkillIds.contains(skillId) { lockedSkillIds.remove(skillId) }
+        else { lockedSkillIds.insert(skillId) }
+        persist()
+    }
+
+    func isSkillLocked(_ skillId: String) -> Bool { lockedSkillIds.contains(skillId) }
+
+    func resetSkill(_ skillId: String) {
+        engine.resetSkill(skillId: skillId)
+        persist()
+    }
+
+    func resetAllProgress() {
+        GameSessionStore.resetProgress(suiteName: storeSuiteName)
+        engine = AdaptiveEngine()
+        session = GameSession()
+        sessionHistory = []
+        lockedSkillIds = []
+        feedback = nil
+        sessionEnded = false
+        lastPrompt = nil
+        historyRecordedForCurrentSession = false
+        resetSessionClock()
+        persist()
+        loadNext()
+    }
+
+    private func recordSessionHistoryIfNeeded() {
+        guard session.answered > 0, !historyRecordedForCurrentSession else { return }
+        let elapsed = max(0, (sessionMinutes * 60) - sessionSecondsRemaining)
+        let record = SessionHistoryRecord(
+            id: UUID().uuidString,
+            date: Date(),
+            band: selectedBand,
+            difficulty: difficulty,
+            answered: session.answered,
+            correct: session.correct,
+            durationSeconds: elapsed
+        )
+        GameSessionStore.appendHistory(record, suiteName: storeSuiteName)
+        sessionHistory = GameSessionStore.loadHistory(suiteName: storeSuiteName)
+        historyRecordedForCurrentSession = true
+    }
+
     private func persist() {
         GameSessionStore.saveSettings(GameSettings(
             difficulty: difficulty,
@@ -267,7 +339,8 @@ final class MathGameController: ObservableObject {
             selectedTopicId: selectedTopicId,
             hasOnboarded: hasOnboarded,
             readAloudEnabled: false,
-            visualSupportsEnabled: visualSupportsEnabled
+            visualSupportsEnabled: visualSupportsEnabled,
+            lockedSkillIds: Array(lockedSkillIds).sorted()
         ), suiteName: storeSuiteName)
         GameSessionStore.saveEngine(engine, suiteName: storeSuiteName)
         persistActive()

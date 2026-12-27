@@ -3,6 +3,7 @@ import SwiftUI
 struct ProgressReportView: View {
     @ObservedObject var controller: MathGameController
     @Environment(\.dismiss) private var dismiss
+    @State private var showResetConfirm = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -11,6 +12,16 @@ struct ProgressReportView: View {
                     .font(.display(20, weight: .bold))
                     .foregroundStyle(Theme.text)
                 Spacer()
+                if !controller.missedProblems.isEmpty {
+                    Button("Review missed (\(controller.missedProblems.count))") {
+                        dismiss()
+                        controller.showMissedReview = true
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Button("Reset progress") { showResetConfirm = true }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.rose)
                 Button("Done") { dismiss() }
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.accent)
@@ -20,6 +31,7 @@ struct ProgressReportView: View {
                 statCard("Answered", "\(controller.session.answered)")
                 statCard("Correct", "\(controller.session.correct)")
                 statCard("Accuracy", accuracyText)
+                statCard("Missed", "\(controller.missedProblems.count)")
             }
 
             Divider().overlay(Theme.stroke)
@@ -51,11 +63,46 @@ struct ProgressReportView: View {
 
             Divider().overlay(Theme.stroke)
 
-            Text("PER-SKILL ACCURACY").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint).tracking(1)
+            Text("SESSION HISTORY").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint).tracking(1)
+            if controller.sessionHistory.isEmpty {
+                Text("No completed sessions yet.").font(.system(size: 12)).foregroundStyle(Theme.dim)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        ForEach(controller.sessionHistory.suffix(20)) { rec in
+                            VStack(spacing: 4) {
+                                Text("\(Int(rec.accuracy * 100))%")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(Theme.faint)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(rec.accuracy >= 0.8 ? Theme.mint : (rec.accuracy >= 0.6 ? Theme.accent : Theme.rose))
+                                    .frame(width: 22, height: max(6, CGFloat(rec.accuracy) * 70))
+                                Text(shortDate(rec.date))
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(Theme.faint)
+                                    .frame(width: 28)
+                            }
+                            .accessibilityLabel("\(shortDate(rec.date)) \(Int(rec.accuracy * 100)) percent, \(rec.correct) of \(rec.answered)")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .frame(height: 110)
+            }
+
+            Divider().overlay(Theme.stroke)
+
+            HStack {
+                Text("PER-SKILL ACCURACY").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint).tracking(1)
+                Spacer()
+                Text("Lock focuses adaptive practice. Reset clears a skill's history.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.faint)
+            }
             ScrollView {
                 VStack(spacing: 8) {
                     ForEach(controller.skillReports) { report in
-                        HStack {
+                        HStack(spacing: 8) {
                             Text(report.name)
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.text)
@@ -70,15 +117,37 @@ struct ProgressReportView: View {
                                 .font(.monoSmall(10))
                                 .foregroundStyle(Theme.faint)
                                 .frame(width: 32, alignment: .trailing)
+                            Button(controller.isSkillLocked(report.id) ? "Locked" : "Lock") {
+                                controller.toggleSkillLock(report.id)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(controller.isSkillLocked(report.id) ? Theme.amber : Theme.accent)
+                            .accessibilityLabel("\(controller.isSkillLocked(report.id) ? "Unlock" : "Lock") \(report.name)")
+
+                            Button("Reset") {
+                                controller.resetSkill(report.id)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .accessibilityLabel("Reset \(report.name) progress")
                         }
                     }
                 }
             }
         }
         .padding(20)
-        .frame(minWidth: 560, minHeight: 460)
+        .frame(minWidth: 700, minHeight: 560)
         .background(Theme.bg)
         .foregroundStyle(Theme.text)
+        .alert("Reset all progress?", isPresented: $showResetConfirm) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reset", role: .destructive) {
+                controller.resetAllProgress()
+            }
+        } message: {
+            Text("This clears saved session history, skill accuracy, and the active session on this device.")
+        }
     }
 
     private var accuracyText: String {
@@ -95,5 +164,11 @@ struct ProgressReportView: View {
         .padding(10)
         .background(Theme.card)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func shortDate(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "M/d"
+        return f.string(from: date)
     }
 }

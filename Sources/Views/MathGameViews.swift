@@ -19,38 +19,67 @@ struct MultipleChoiceView: View {
     let problem: MathProblem
     let options: [Int]
     @Binding var selected: Int?
+    var disabled: Bool = false
     var onSelect: (Int) -> Void
 
     var body: some View {
         VStack(spacing: 8) {
-            ProblemStatementView(problem: problem)
-            ForEach(options, id: \.self) { option in
+            ForEach(Array(options.enumerated()), id: \.offset) { idx, option in
                 Button {
+                    guard !disabled else { return }
                     selected = option
                     onSelect(option)
                 } label: {
-                    Text("\(option)")
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .padding(.vertical, 8)
-                        .background(selected == option ? Theme.accent : Theme.card)
-                        .foregroundStyle(selected == option ? Theme.bg : Theme.text)
+                    HStack {
+                        Text("\(idx + 1).")
+                            .font(.monoSmall(11))
+                            .foregroundStyle(selected == option ? Theme.bg.opacity(0.8) : Theme.faint)
+                            .frame(width: 24, alignment: .leading)
+                        Text("\(option)")
+                            .frame(maxWidth: .infinity)
+                        Spacer().frame(width: 24)
+                    }
+                    .padding()
+                    .padding(.vertical, 6)
+                    .background(selected == option ? Theme.accent : Theme.card)
+                    .foregroundStyle(selected == option ? Theme.bg : Theme.text)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(selected == option ? Theme.accent : Theme.stroke, lineWidth: 1)
+                    )
                 }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+                .accessibilityLabel("Choice \(idx + 1): \(option)")
+                .accessibilityHint("Selects answer \(option)")
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Answer choices")
     }
 }
 
 struct KeypadView: View {
+    var disabled: Bool = false
     var onDigit: (Int) -> Void
 
     var body: some View {
-        HStack {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
             ForEach(0..<10) { digit in
                 Button(String(digit)) {
+                    guard !disabled else { return }
                     onDigit(digit)
                 }
-                .frame(maxWidth: .infinity)
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Theme.card)
+                .foregroundStyle(Theme.text)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.stroke, lineWidth: 1))
+                .buttonStyle(.plain)
+                .disabled(disabled)
+                .accessibilityLabel("Digit \(digit)")
             }
         }
     }
@@ -58,11 +87,32 @@ struct KeypadView: View {
 
 struct FreeFormInputView: View {
     @Binding var answer: String
+    var disabled: Bool = false
     var onSubmit: () -> Void
 
     var body: some View {
-        TextField("Your answer", text: $answer)
-            .onSubmit { onSubmit() }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                TextField("Type your answer", text: $answer)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 16, weight: .medium, design: .monospaced))
+                    .disabled(disabled)
+                    .onSubmit { if !disabled { onSubmit() } }
+                    .accessibilityLabel("Answer")
+                    .accessibilityHint("Type the answer, then press Enter or Submit")
+                Button("Submit") {
+                    guard !disabled else { return }
+                    onSubmit()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .disabled(disabled)
+                .accessibilityLabel("Submit answer")
+            }
+            Text("Press Enter or click Submit")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.faint)
+        }
     }
 }
 
@@ -70,6 +120,7 @@ struct BandInputHost: View {
     let band: AgeBand
     let problem: MathProblem
     var nonce: Int = 0
+    var disabled: Bool = false
     var onAnswer: (Int?) -> Void
 
     @State private var selected: Int? = nil
@@ -87,6 +138,7 @@ struct BandInputHost: View {
                     problem: problem,
                     options: problem.choices,
                     selected: $selected,
+                    disabled: disabled,
                     onSelect: { choice in
                         selected = choice
                         onAnswer(choice)
@@ -94,31 +146,38 @@ struct BandInputHost: View {
                 )
             } else if inputMode == .numericKeypad {
                 VStack(spacing: 8) {
-                    Text(digits.isEmpty ? "Tap numbers" : digits.map(String.init).joined())
+                    Text(digits.isEmpty ? "Tap numbers, then Submit" : digits.map(String.init).joined())
                         .font(.system(size: 20, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Theme.text)
                         .padding(8)
-                    KeypadView(onDigit: { digits.append($0) })
+                        .accessibilityLabel(digits.isEmpty ? "No digits entered" : "Entered \(digits.map(String.init).joined())")
+                    KeypadView(disabled: disabled, onDigit: { digits.append($0) })
                     HStack {
                         Button("Clear") { digits.removeAll() }
                             .buttonStyle(.bordered)
+                            .disabled(disabled)
                         Button("Submit") {
+                            guard !disabled else { return }
                             let value = Int(digits.map(String.init).joined())
                             digits.removeAll()
                             onAnswer(value)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(Theme.accent)
+                        .disabled(disabled || digits.isEmpty)
+                        .accessibilityLabel("Submit answer")
                     }
                 }
             } else {
-                FreeFormInputView(answer: $typed, onSubmit: {
+                FreeFormInputView(answer: $typed, disabled: disabled, onSubmit: {
                     let value = Int(typed)
                     typed = ""
                     onAnswer(value)
                 })
             }
         }
+        .disabled(disabled)
+        .opacity(disabled ? 0.72 : 1)
         .id("\(nonce)|" + problem.prompt + "|" + String(problem.answer) + "|" + problem.skill.id)
     }
 }
@@ -165,6 +224,17 @@ struct ContentView: View {
                                 ProblemStatementView(problem: problem)
                                     .scaleEffect(textScale)
 
+                                if let why = controller.whyThisProblem {
+                                    Text(why)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(Theme.faint)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(Theme.card)
+                                        .clipShape(Capsule())
+                                        .accessibilityLabel("Why this problem: \(why)")
+                                }
+
                                 if controller.visualSupportsEnabled && (controller.selectedBand == .toddler || controller.selectedBand == .early) {
                                     VisualSupportView(problem: problem)
                                         .padding(.vertical, 4)
@@ -174,6 +244,7 @@ struct ContentView: View {
                                     band: controller.selectedBand,
                                     problem: problem,
                                     nonce: controller.problemNonce,
+                                    disabled: controller.feedback != nil,
                                     onAnswer: { answer in
                                         guard controller.feedback == nil else { return }
                                         controller.submit(answer: answer)
@@ -191,6 +262,10 @@ struct ContentView: View {
                                         .foregroundStyle(Theme.dim)
                                         .padding(.horizontal)
                                         .multilineTextAlignment(.center)
+                                    Text(fb.isCorrect ? "Next question loading..." : "Review the answer — next question loading...")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Theme.faint)
+                                        .padding(.top, 2)
                                 }
 
                                 HStack(spacing: 12) {
@@ -199,6 +274,8 @@ struct ContentView: View {
                                     }
                                     .buttonStyle(.borderedProminent)
                                     .tint(Theme.accent)
+                                    .accessibilityLabel("Next problem")
+                                    .accessibilityHint("Loads a new problem")
 
                                     Text("Score \(controller.session.correct)/\(controller.session.answered)")
                                         .font(.monoSmall(11))
@@ -222,6 +299,10 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showProgress) {
             ProgressReportView(controller: controller)
+                .omniThemeRoot()
+        }
+        .sheet(isPresented: $controller.showMissedReview) {
+            MissedReviewView(controller: controller)
                 .omniThemeRoot()
         }
         .background(hiddenShortcuts)
@@ -298,10 +379,18 @@ struct ContentView: View {
             Text("Take a break, or keep going when you're ready.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.faint)
+            if !controller.missedProblems.isEmpty {
+                Text("\(controller.missedProblems.count) to review")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.amber)
+            }
             HStack(spacing: 12) {
                 Button("Keep going") { controller.continueAfterEnd() }
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.accent)
+                Button("Review missed") { controller.showMissedReview = true }
+                    .buttonStyle(.bordered)
+                    .disabled(controller.missedProblems.isEmpty)
                 Button("New session") { controller.resetSession() }
                     .buttonStyle(.bordered)
             }
@@ -474,5 +563,75 @@ struct PlacementView: View {
     private func ageRangeText(_ info: AgeBandInfo) -> String {
         if let max = info.maxAge { return "Ages \(info.minAge)–\(max)" }
         return "Ages \(info.minAge)+"
+    }
+}
+
+struct MissedReviewView: View {
+    @ObservedObject var controller: MathGameController
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Review missed")
+                    .font(.display(20, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Button("Done") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
+            }
+
+            if controller.missedProblems.isEmpty {
+                Text("No missed problems to review. Nice work!")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.dim)
+                    .padding(.top, 20)
+                Spacer()
+            } else {
+                Text("Tap “Retry” to practice a missed problem again.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.faint)
+
+                ScrollView {
+                    VStack(spacing: 10) {
+                        ForEach(controller.missedProblems) { missed in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(missed.problem.prompt)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Theme.text)
+                                Text("Your answer: \(missed.userAnswer.map(String.init) ?? "—")")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Theme.rose)
+                                Text("Correct answer: \(missed.problem.answer)")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Theme.mint)
+                                Text(missed.problem.explanation)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Theme.dim)
+                                HStack {
+                                    Spacer()
+                                    Button("Retry") {
+                                        controller.retryMissed(missed)
+                                        dismiss()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(Theme.accent)
+                                }
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.card)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.stroke, lineWidth: 1))
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 560, minHeight: 420)
+        .background(Theme.bg)
+        .foregroundStyle(Theme.text)
     }
 }
